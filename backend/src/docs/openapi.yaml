@@ -1,0 +1,341 @@
+openapi: 3.0.3
+info:
+  title: ShopOps Clothing Operations API
+  version: 1.0.0
+  description: |
+    Production-grade SaaS REST API for Instagram fashion sellers, independent boutiques, and apparel brands.
+    Features multi-tenant workspace isolation, variant-level apparel inventory with atomic reservations,
+    order processing with immutable snapshot pricing, returns/exchanges lifecycle, and real-time financial tracking.
+servers:
+  - url: /api/v1
+    description: Current API Version (v1)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    workspaceHeader:
+      type: apiKey
+      in: header
+      name: x-business-id
+      description: MongoDB ObjectId of the active business workspace
+
+security:
+  - bearerAuth: []
+  - workspaceHeader: []
+
+paths:
+  /auth/register:
+    post:
+      summary: Register user and provision business workspace
+      tags: [Authentication]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, businessName]
+              properties:
+                name: { type: string, example: "Priya Sharma" }
+                email: { type: string, format: email, example: "priya@boutique.com" }
+                password: { type: string, example: "securePass123" }
+                businessName: { type: string, example: "Zara Chic Boutique" }
+      responses:
+        201:
+          description: User registered and default workspace created
+        400:
+          description: Email already in use or validation failure
+
+  /auth/login:
+    post:
+      summary: Authenticate user
+      tags: [Authentication]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: "owner@shopops.com" }
+                password: { type: string, example: "password123" }
+      responses:
+        200:
+          description: Successfully authenticated with JWT token and active workspace
+        401:
+          description: Invalid credentials
+
+  /workspaces:
+    get:
+      summary: List workspaces user belongs to
+      tags: [Workspaces]
+      responses:
+        200:
+          description: Workspaces array
+
+  /products:
+    get:
+      summary: Search and filter apparel catalog
+      tags: [Products]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [ACTIVE, DRAFT, ARCHIVED] }
+      responses:
+        200:
+          description: Array of products with nested size/color variants
+
+    post:
+      summary: Create apparel product with size and color matrix variants
+      tags: [Products]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, category, basePrice, variants]
+              properties:
+                title: { type: string, example: "Handloom Chanderi Anarkali" }
+                category: { type: string, example: "Ethnic Wear" }
+                basePrice: { type: integer, example: 349900 }
+                costPrice: { type: integer, example: 180000 }
+                variants:
+                  type: array
+                  items:
+                    type: object
+                    required: [size, color, sku]
+                    properties:
+                      size: { type: string, example: "M" }
+                      color: { type: string, example: "Emerald Green" }
+                      sku: { type: string, example: "ANAR-EMR-M" }
+                      initialStock: { type: integer, example: 25 }
+      responses:
+        201:
+          description: Product and variants generated with initial inventory ledger
+
+  /products/csv/export:
+    get:
+      summary: Export entire product & variant catalog to CSV
+      tags: [Products]
+      responses:
+        200:
+          description: text/csv stream
+
+  /inventory/variants:
+    get:
+      summary: Get live inventory matrix for all variants
+      tags: [Inventory]
+      parameters:
+        - in: query
+          name: lowStock
+          schema: { type: boolean }
+      responses:
+        200:
+          description: Variant stock levels (on-hand, reserved, available)
+
+  /inventory/adjust:
+    post:
+      summary: Manually adjust stock with mandatory reason and ledger entry
+      tags: [Inventory]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantId, quantityDelta, reason]
+              properties:
+                variantId: { type: string }
+                quantityDelta: { type: integer, example: 10 }
+                reason: { type: string, enum: [RESTOCK, DAMAGE, AUDIT_CORRECTION, RETURN_RESTOCK] }
+      responses:
+        200:
+          description: Updated variant and created ledger entry
+
+  /inventory/ledger:
+    get:
+      summary: Audit log of all stock movements
+      tags: [Inventory]
+      responses:
+        200:
+          description: Immutable historical stock ledger entries
+
+  /orders:
+    get:
+      summary: List orders with filters
+      tags: [Orders]
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: channel
+          schema: { type: string, enum: [INSTAGRAM_DM, WHATSAPP, WEBSITE, IN_STORE, EXHIBITION] }
+      responses:
+        200:
+          description: Orders list
+
+    post:
+      summary: Create apparel order with atomic inventory reservation
+      tags: [Orders]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer, channel, items]
+              properties:
+                customer:
+                  type: object
+                  required: [name, phone]
+                  properties:
+                    name: { type: string, example: "Simran Kaur" }
+                    phone: { type: string, example: "+91 98765 43210" }
+                channel: { type: string, example: "INSTAGRAM_DM" }
+                channelOrderId: { type: string, example: "DM-84910" }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variantId, quantity]
+                    properties:
+                      variantId: { type: string }
+                      quantity: { type: integer, example: 1 }
+      responses:
+        201:
+          description: Order created and stock atomically reserved
+        400:
+          description: Insufficient available stock (oversell prevented)
+
+  /orders/{id}/packing-slip:
+    get:
+      summary: Stream professional thermal or A4 PDF packing slip
+      tags: [Orders]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        200:
+          description: application/pdf binary stream
+
+  /payments/order/{orderId}:
+    post:
+      summary: Record payment (supports split / partial payments)
+      tags: [Payments]
+      parameters:
+        - in: path
+          name: orderId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, method]
+              properties:
+                amount: { type: integer, example: 150000, description: "Amount in integer cents/paise" }
+                method: { type: string, enum: [UPI, BANK_TRANSFER, CASH_ON_DELIVERY, CREDIT_CARD, RAZORPAY] }
+                transactionReference: { type: string, example: "UPI-TXN-90291" }
+      responses:
+        201:
+          description: Payment logged and order payment status recomputed
+
+  /shipping/order/{orderId}:
+    post:
+      summary: Create shipment and tracking details
+      tags: [Shipping]
+      parameters:
+        - in: path
+          name: orderId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courier, trackingNumber]
+              properties:
+                courier: { type: string, example: "BlueDart" }
+                trackingNumber: { type: string, example: "BD982736154IN" }
+      responses:
+        201:
+          description: Shipment created and order transitioned to SHIPPED
+
+  /returns:
+    post:
+      summary: Initiate 5-stage return or exchange request
+      tags: [Returns & Exchanges]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, type, reason, items]
+              properties:
+                orderId: { type: string }
+                type: { type: string, enum: [RETURN_REFUND, EXCHANGE_SIZE, EXCHANGE_PRODUCT] }
+                reason: { type: string, example: "Size too small" }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [orderItemId, variantId, quantity]
+                    properties:
+                      orderItemId: { type: string }
+                      variantId: { type: string }
+                      quantity: { type: integer, example: 1 }
+      responses:
+        201:
+          description: Return request initiated
+
+  /returns/{id}/inspect:
+    patch:
+      summary: Warehouse intake quality check (Pass = restockable, Fail = quarantine)
+      tags: [Returns & Exchanges]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [result]
+              properties:
+                result: { type: string, enum: [PASSED, FAILED] }
+                notes: { type: string, example: "Tags intact, unused condition" }
+      responses:
+        200:
+          description: Quality check logged and variant restocked if passed
+
+  /reports/dashboard:
+    get:
+      summary: Real-time dashboard KPI summary & sales analytics
+      tags: [Analytics & Reports]
+      responses:
+        200:
+          description: Aggregate KPIs, channel breakdowns, low stock alerts, return rates
